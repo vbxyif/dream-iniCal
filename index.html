@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TRPG 战斗辅助工具 Ultimate v2.0</title>
+    <title>TRPG 战斗辅助工具 Ultimate v2.1</title>
     <!-- 引入 Vue 3 -->
     <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
     <!-- 引入 Tailwind CSS -->
@@ -228,7 +228,7 @@
                                     <div class="h-full bg-gradient-to-r from-red-800 to-red-600 transition-all duration-300" 
                                          :style="{width: Math.min(100, Math.max(0, (char.hp/char.maxHp)*100)) + '%'}"></div>
                                 </div>
-                                <!-- HP 输入框 (显著增大，方便直改) -->
+                                <!-- HP 输入框 -->
                                 <div class="flex items-center space-x-1">
                                     <button @click="modifyHp(char, -1)" class="w-6 h-6 bg-gray-700 hover:bg-red-900 text-red-200 rounded text-xs flex items-center justify-center">-</button>
                                     <input type="number" v-model.number="char.hp" 
@@ -378,11 +378,12 @@
                                     <label class="block text-xs text-gray-400 mb-1">头像</label>
                                     <div class="flex space-x-2">
                                         <input v-model="editingChar.avatar" class="flex-1 bg-gray-700 border border-gray-600 rounded p-2 text-sm focus:border-blue-500 focus:outline-none" placeholder="图片 URL">
-                                        <label class="px-3 py-2 bg-gray-600 hover:bg-gray-500 rounded text-sm cursor-pointer whitespace-nowrap text-white">
+                                        <label class="px-3 py-2 bg-gray-600 hover:bg-gray-500 rounded text-sm cursor-pointer whitespace-nowrap text-white" title="自动压缩上传">
                                             <i class="fas fa-upload"></i> 本地
                                             <input type="file" @change="handleAvatarUpload" accept="image/*" class="hidden">
                                         </label>
                                     </div>
+                                    <p class="text-[10px] text-gray-500 mt-1">本地图片会自动压缩为小尺寸以节省存储空间。</p>
                                 </div>
                             </div>
                         </div>
@@ -400,7 +401,7 @@
                             <h4 class="text-sm font-bold text-gray-400 mb-3 border-b border-gray-700 pb-1">防御与抗性</h4>
                             <div class="flex items-center space-x-4 mb-4">
                                 <div class="w-24">
-                                    <label class="block text-xs text-gray-300 mb-1">护甲</label>
+                                    <label class="block text-xs text-gray-300 mb-1">护甲 (AC)</label>
                                     <input type="number" v-model.number="editingChar.armor" class="w-full bg-gray-700 border border-gray-600 rounded p-2 text-center font-bold text-yellow-500">
                                 </div>
                             </div>
@@ -435,7 +436,7 @@
                 const round = ref(0);
                 const currentTurnIndex = ref(-1);
                 
-                // 全局状态菜单 (修复被遮挡BUG)
+                // 全局状态菜单
                 const globalStatusMenu = reactive({ visible: false, top: 0, left: 0, targetChar: null });
 
                 // 数据
@@ -475,20 +476,13 @@
                     nextTick(() => { if(logContainer.value) logContainer.value.scrollTop = logContainer.value.scrollHeight; });
                 }
 
-                // --- 状态菜单逻辑 (修复版) ---
+                // --- 状态菜单逻辑 ---
                 const openStatusMenu = (event, char) => {
                     const rect = event.currentTarget.getBoundingClientRect();
                     globalStatusMenu.targetChar = char;
-                    // 计算位置：优先显示在按钮下方，防止超出屏幕底部则向上翻转
-                    // 简单实现：显示在下方，稍微偏移
                     let top = rect.bottom + 5;
                     let left = rect.left;
-                    
-                    // 边界检查 (简单的底部检查)
-                    if (top + 300 > window.innerHeight) {
-                        top = rect.top - 300; // 向上弹出
-                    }
-                    
+                    if (top + 300 > window.innerHeight) { top = rect.top - 300; }
                     globalStatusMenu.top = top;
                     globalStatusMenu.left = left;
                     globalStatusMenu.visible = true;
@@ -503,6 +497,35 @@
                     globalStatusMenu.visible = false;
                 };
 
+                // --- 图片压缩逻辑 ---
+                const compressImage = (file) => {
+                    return new Promise((resolve) => {
+                        const reader = new FileReader();
+                        reader.readAsDataURL(file);
+                        reader.onload = (e) => {
+                            const img = new Image();
+                            img.src = e.target.result;
+                            img.onload = () => {
+                                const canvas = document.createElement('canvas');
+                                const ctx = canvas.getContext('2d');
+                                const MAX_SIZE = 150; // 限制为 150px
+                                let width = img.width;
+                                let height = img.height;
+
+                                if (width > height) {
+                                    if (width > MAX_SIZE) { height *= MAX_SIZE / width; width = MAX_SIZE; }
+                                } else {
+                                    if (height > MAX_SIZE) { width *= MAX_SIZE / height; height = MAX_SIZE; }
+                                }
+                                canvas.width = width;
+                                canvas.height = height;
+                                ctx.drawImage(img, 0, 0, width, height);
+                                resolve(canvas.toDataURL('image/jpeg', 0.7)); // 压缩为 70% 质量的 JPEG
+                            };
+                        };
+                    });
+                };
+
                 // --- 编辑与文件逻辑 ---
                 const openEditor = (index) => { editingLibCharId.value = index; editingChar.value = JSON.parse(JSON.stringify(library.value[index])); };
                 const closeEditor = () => { editingLibCharId.value = null; editingChar.value = {}; };
@@ -515,13 +538,15 @@
                         closeEditor();
                     }
                 };
-                const handleAvatarUpload = (e) => {
+                const handleAvatarUpload = async (e) => {
                     const file = e.target.files[0];
                     if (!file) return;
-                    if (file.size > 2 * 1024 * 1024) alert("文件过大 (>2MB)，可能卡顿");
-                    const reader = new FileReader();
-                    reader.onload = (ev) => { editingChar.value.avatar = ev.target.result; };
-                    reader.readAsDataURL(file);
+                    try {
+                        const compressedBase64 = await compressImage(file);
+                        editingChar.value.avatar = compressedBase64;
+                    } catch (err) {
+                        alert("图片处理失败");
+                    }
                 };
 
                 const createNewChar = () => {
@@ -553,13 +578,31 @@
                 
                 const nextTurn = () => {
                     if (initiativeList.value.length === 0) return;
-                    if (round.value === 0) { round.value = 1; sortInitiative(); currentTurnIndex.value = 0; addLog(`⚔️ === 战斗开始 第1轮 ===\n当前行动: ${initiativeList.value[0].name}`); return; }
                     
-                    const prevActor = initiativeList.value[currentTurnIndex.value];
-                    if (prevActor) processTurnEnd(prevActor);
+                    // 战斗开始
+                    if (round.value === 0) { 
+                        round.value = 1; 
+                        sortInitiative(); 
+                        currentTurnIndex.value = 0; 
+                        addLog(`⚔️ === 战斗开始 第1轮 ===\n当前行动: ${initiativeList.value[0].name}`); 
+                        return; 
+                    }
                     
+                    // 旧逻辑：只移动指针，不结算单人状态
                     let nextIndex = currentTurnIndex.value + 1;
-                    if (nextIndex >= initiativeList.value.length) { round.value++; sortInitiative(); nextIndex = 0; addLog(`\n🔔 === 第 ${round.value} 轮开始 ===`); }
+                    
+                    // 检查是否轮次结束
+                    if (nextIndex >= initiativeList.value.length) { 
+                        // --- 轮次结束，统一结算 ---
+                        addLog(`\n🛑 === 第 ${round.value} 轮结束，进行状态结算 ===`);
+                        initiativeList.value.forEach(char => processTurnEnd(char));
+                        // -----------------------
+
+                        round.value++; 
+                        sortInitiative(); 
+                        nextIndex = 0; 
+                        addLog(`\n🔔 === 第 ${round.value} 轮开始 ===`); 
+                    }
                     
                     currentTurnIndex.value = nextIndex;
                     const nextActor = initiativeList.value[nextIndex];
@@ -606,7 +649,11 @@
                         if(net > 0) applyDmg(net, `燃烧(${dice}=${roll})`); else logDetails.push(`燃烧(${roll})被抗性抵消`);
                         if(s.burning < 6) s.burning++;
                     }
-                    if (s.flammable > 0) s.flammable--; if (s.wet > 0) s.wet--; if (s.paralysis > 0) s.paralysis--;
+                    // 新逻辑：潮湿、易燃不再自动减少，保留麻痹减少逻辑
+                    if (s.paralysis > 0) s.paralysis--;
+                    // if (s.flammable > 0) s.flammable--; // Removed
+                    // if (s.wet > 0) s.wet--; // Removed
+                    
                     if (logDetails.length > 0) addLog(`[${char.name}] 结算:\n  - ` + logDetails.join('\n  - '));
                 };
 
@@ -635,12 +682,9 @@
                         try {
                             const data = JSON.parse(ev.target.result);
                             if (data.library) {
-                                // 库文件
                                 library.value = data.library;
                                 alert(`成功导入完整库 (${data.library.length}个角色)`);
                             } else if (data.name && data.maxHp) {
-                                // 单角色文件：添加到库中
-                                // 重新分配ID防止冲突
                                 const newChar = data;
                                 newChar.id = Date.now();
                                 library.value.push(newChar);
@@ -649,7 +693,7 @@
                                 alert("无法识别的文件格式");
                             }
                         } catch(err){ alert('文件格式错误'); }
-                        fileInput.value.value = ''; // 重置以允许重复导入同名文件
+                        fileInput.value.value = ''; 
                     };
                     r.readAsText(f);
                 };
@@ -658,7 +702,13 @@
                 const clearLogs = () => logs.value = [];
 
                 watch([library, initiativeList, round], () => {
-                    localStorage.setItem('trpg_data_ultimate', JSON.stringify({ library: library.value }));
+                    try {
+                        localStorage.setItem('trpg_data_ultimate', JSON.stringify({ library: library.value }));
+                    } catch (e) {
+                        if (e.name === 'QuotaExceededError') {
+                            alert('本地存储空间已满，请导出备份后清理旧角色，或使用更小的图片。');
+                        }
+                    }
                 }, {deep: true});
 
                 const saved = localStorage.getItem('trpg_data_ultimate');
