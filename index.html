@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TRPG 战斗辅助工具 Ultimate v2.0</title>
+    <!-- 引入 Vue 3 -->
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        /* 基础样式 */
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #111827; }
+        ::-webkit-scrollbar-thumb { background: #374151; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #4b5563; }
+
+        /* 状态特效边框 */
+        .status-poison { border-left: 4px solid #10b981; }
+        .status-chronic { border-left: 4px solid #059669; }
+        .status-fire { border-left: 4px solid #ef4444; }
+        .status-ice { border-left: 4px solid #3b82f6; }
+        .status-shock { border-left: 4px solid #eab308; }
+        .status-wet { border-left: 4px solid #0ea5e9; }
+        .status-blood { border-left: 4px solid #be123c; }
+
+        /* 当前回合高亮动画 */
+        .active-turn { 
+            box-shadow: 0 0 20px rgba(234, 179, 8, 0.4); 
+            border: 2px solid #eab308; 
+            background-color: #1f2937;
+            transform: scale(1.005);
+        }
+        
+        /* 模态框背景动画 */
+        .modal-enter-active, .modal-leave-active { transition: opacity 0.2s ease; }
+        .modal-enter-from, .modal-leave-to { opacity: 0; }
+
+        /* 数字输入框移除箭头 */
+        input[type=number]::-webkit-inner-spin-button, 
+        input[type=number]::-webkit-outer-spin-button { 
+            -webkit-appearance: none; 
+            margin: 0; 
+        }
+    </style>
+</head>
+<body class="bg-gray-950 text-gray-200 h-screen flex overflow-hidden select-none">
+
+    <div id="app" class="flex w-full h-full relative">
+
+        <!-- 左侧：角色库 -->
+        <div class="flex flex-col border-r border-gray-800 bg-gray-900 transition-all duration-300 relative z-20" 
+             :class="showLibrary ? 'w-80' : 'w-0 overflow-hidden'">
+            
+            <div class="p-3 border-b border-gray-800 flex justify-between items-center bg-gray-900 sticky top-0 z-10">
+                <h2 class="font-bold text-gray-100"><i class="fas fa-book-open me-2 text-blue-500"></i>角色库</h2>
+                <div class="flex space-x-1">
+                    <button @click="importData" title="导入 (支持库文件或单角色文件)" class="text-gray-400 hover:text-white p-2 rounded hover:bg-gray-800"><i class="fas fa-file-import"></i></button>
+                    <button @click="exportLibrary" title="备份完整库" class="text-gray-400 hover:text-white p-2 rounded hover:bg-gray-800"><i class="fas fa-save"></i></button>
+                    <!-- 折叠按钮 (内部) -->
+                    <button @click="showLibrary = false" class="text-gray-500 hover:text-white p-1 md:hidden"><i class="fas fa-chevron-left"></i></button>
+                </div>
+            </div>
+            
+            <div class="flex-1 overflow-y-auto p-2 space-y-2">
+                <div v-for="(char, index) in library" :key="char.id" 
+                     class="bg-gray-800 p-2 rounded hover:bg-gray-750 border border-gray-700 hover:border-blue-500/50 group flex items-center space-x-2 transition relative">
+                    
+                    <!-- 卡片主体 (点击编辑) -->
+                    <div class="flex items-center space-x-3 flex-1 cursor-pointer" @click="openEditor(index)" title="点击编辑">
+                        <div class="w-10 h-10 bg-gray-600 rounded-full flex items-center justify-center overflow-hidden text-lg font-bold text-gray-300 flex-shrink-0 border border-gray-500">
+                            <img v-if="char.avatar" :src="char.avatar" class="w-full h-full object-cover">
+                            <span v-else>{{ char.name[0] }}</span>
+                        </div>
+                        <div class="flex-1 overflow-hidden">
+                            <div class="font-bold truncate text-sm text-gray-200">{{ char.name }}</div>
+                            <div class="text-xs text-gray-500 flex items-center space-x-2">
+                                <span>HP:{{char.maxHp}}</span>
+                                <span>AC:{{char.armor}}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 操作区 (常驻显示) -->
+                    <div class="flex items-center space-x-1">
+                        <!-- 导出单人 -->
+                        <button @click.stop="exportSingleChar(char)" class="w-7 h-7 text-gray-500 hover:text-blue-400 hover:bg-gray-700 rounded transition" title="导出单个角色">
+                            <i class="fas fa-download text-xs"></i>
+                        </button>
+                        <!-- 复制 -->
+                        <button @click.stop="duplicateChar(index)" class="w-7 h-7 text-gray-500 hover:text-white hover:bg-gray-700 rounded transition" title="复制 (Alt+D)">
+                            <i class="fas fa-copy text-xs"></i>
+                        </button>
+                        <!-- 删除 -->
+                        <button @click.stop="deleteChar(index)" class="w-7 h-7 text-gray-500 hover:text-red-400 hover:bg-gray-700 rounded transition" title="删除">
+                            <i class="fas fa-trash text-xs"></i>
+                        </button>
+                        <!-- 加入战斗 -->
+                        <button @click.stop="addToInitiative(char)" class="w-8 h-8 bg-blue-700 hover:bg-blue-600 text-white rounded flex items-center justify-center shadow-lg ml-1">
+                            <i class="fas fa-plus"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="p-2 border-t border-gray-800">
+                <button @click="createNewChar" class="w-full py-2 bg-green-700 hover:bg-green-600 text-white rounded font-bold transition flex justify-center items-center shadow-lg">
+                    <i class="fas fa-user-plus me-2"></i> 新建模板
+                </button>
+            </div>
+        </div>
+
+        <!-- 中间：先攻列表 -->
+        <div class="flex-1 flex flex-col h-full bg-gray-950 relative min-w-0">
+            
+            <!-- 顶部导航条 -->
+            <div class="h-12 bg-gray-900 border-b border-gray-800 flex items-center justify-between px-4 shadow-md z-10">
+                <div class="flex items-center space-x-3">
+                    <button @click="showLibrary = !showLibrary" class="text-gray-400 hover:text-white focus:outline-none" :title="showLibrary ? '折叠库' : '展开库'">
+                        <i class="fas" :class="showLibrary ? 'fa-outdent' : 'fa-indent'"></i>
+                    </button>
+                    
+                    <div class="h-6 w-px bg-gray-700 mx-2"></div>
+                    
+                    <div class="text-xl font-black italic tracking-wide text-yellow-500">
+                        <span v-if="round > 0">ROUND {{ round }}</span>
+                        <span v-else class="text-gray-500">准备阶段</span>
+                    </div>
+
+                    <button v-if="initiativeList.length > 1" @click="sortInitiative" class="text-xs bg-gray-800 hover:bg-gray-700 px-2 py-1 rounded text-gray-400 border border-gray-700 ml-4">
+                        <i class="fas fa-sort-amount-down me-1"></i> 重排
+                    </button>
+                </div>
+
+                <div class="flex items-center space-x-3">
+                    <button @click="nextTurn" class="bg-gradient-to-r from-yellow-700 to-yellow-600 hover:from-yellow-600 hover:to-yellow-500 text-white px-5 py-1.5 rounded font-bold shadow-lg transform active:scale-95 transition flex items-center">
+                        <span class="mr-2">下一回合</span> <i class="fas fa-step-forward"></i>
+                    </button>
+                    
+                    <button @click="showLogs = !showLogs" class="text-gray-400 hover:text-white focus:outline-none ml-2" :title="showLogs ? '折叠日志' : '展开日志'">
+                        <i class="fas" :class="showLogs ? 'fa-indent' : 'fa-outdent'"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 过滤器条 -->
+            <div class="bg-gray-900/50 border-b border-gray-800 py-1 px-3 flex space-x-4 overflow-x-auto text-[11px] text-gray-400 scrollbar-hide">
+                <label v-for="(val, key) in filters" :key="key" class="flex items-center space-x-1 cursor-pointer hover:text-gray-200">
+                    <input type="checkbox" v-model="filters[key]" class="rounded bg-gray-800 border-gray-600 text-blue-500 focus:ring-0">
+                    <span>{{ filterLabels[key] }}</span>
+                </label>
+            </div>
+
+            <!-- 先攻列表内容 -->
+            <div class="flex-1 overflow-y-auto p-4 space-y-3 relative" id="initiative-container">
+                
+                <div v-if="initiativeList.length === 0" class="flex flex-col items-center justify-center h-full text-gray-600">
+                    <i class="fas fa-dice-d20 fa-4x mb-4 opacity-20"></i>
+                    <p>暂无参战角色</p>
+                    <p class="text-sm">请从左侧角色库添加</p>
+                </div>
+
+                <div v-for="(char, index) in initiativeList" :key="char.uniqueId" 
+                     class="bg-gray-800 rounded-lg p-3 relative transition-all duration-300 border border-gray-700/50"
+                     :class="{'active-turn': index === currentTurnIndex, 'opacity-60 grayscale-[30%]': index < currentTurnIndex}">
+                    
+                    <!-- 第一行：核心战斗信息 -->
+                    <div class="flex flex-wrap items-center gap-3">
+                        
+                        <!-- 先攻值 -->
+                        <div class="flex flex-col items-center w-10">
+                            <span class="text-[9px] text-gray-500 uppercase font-bold">Inits</span>
+                            <input type="number" v-model.number="char.initiative" 
+                                   class="w-full bg-transparent text-center text-xl font-bold text-gray-300 focus:text-yellow-400 focus:outline-none border-b border-transparent focus:border-yellow-500 transition-colors">
+                        </div>
+                        
+                        <!-- 头像 -->
+                        <div class="relative w-11 h-11 rounded-full bg-gray-700 flex-shrink-0 border-2" 
+                             :class="index === currentTurnIndex ? 'border-yellow-500' : 'border-gray-600'">
+                            <img v-if="char.avatar" :src="char.avatar" class="w-full h-full object-cover rounded-full">
+                            <div v-else class="w-full h-full flex items-center justify-center font-bold text-lg">{{ char.name[0] }}</div>
+                            <div class="absolute -top-1 -right-1 bg-gray-900 text-[9px] w-4 h-4 rounded-full flex items-center justify-center border border-gray-600">
+                                {{ index + 1 }}
+                            </div>
+                        </div>
+
+                        <!-- 名字与护甲 -->
+                        <div class="flex-1 min-w-[120px]">
+                            <input type="text" v-model="char.name" class="bg-transparent font-bold w-full text-base focus:outline-none focus:border-b border-gray-600">
+                            <div class="flex items-center space-x-3 text-xs mt-1">
+                                <span v-if="filters.defense" class="text-gray-400 bg-gray-700 px-1.5 rounded flex items-center" title="护甲">
+                                    <i class="fas fa-shield-alt text-gray-500 mr-1"></i>
+                                    <input type="number" v-model.number="char.armor" class="w-8 bg-transparent text-center focus:bg-gray-600 rounded">
+                                </span>
+                                <!-- 抗性简略 -->
+                                <div v-if="filters.resist" class="flex space-x-1">
+                                    <template v-for="(val, k) in char.resistance" :key="k">
+                                        <i v-if="val > 0" :class="getResistIcon(k)" class="text-[10px]" :title="k + ':' + val"></i>
+                                    </template>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 核心数值区 (HP/MP/TempHP) - 直改优化 -->
+                        <div class="flex items-end space-x-3">
+                            
+                            <!-- 临时 HP -->
+                            <div v-if="filters.tempHp" class="flex flex-col items-center w-12 group relative">
+                                <label class="text-[9px] text-yellow-600 font-bold mb-0.5">THP</label>
+                                <div class="relative w-full">
+                                    <i class="fas fa-shield absolute left-1 top-1.5 text-[10px] text-yellow-600 z-10"></i>
+                                    <input type="number" v-model.number="char.tempHp" 
+                                           class="w-full bg-gray-900 border border-yellow-900/50 text-center text-yellow-400 text-sm h-7 rounded focus:ring-1 focus:ring-yellow-600 pl-3">
+                                </div>
+                            </div>
+
+                            <!-- HP 条与直改 -->
+                            <div v-if="filters.hp" class="flex flex-col w-28">
+                                <div class="flex justify-between text-[10px] text-gray-400 mb-0.5 px-0.5">
+                                    <span>HP</span>
+                                    <span>MAX: {{char.maxHp}}</span>
+                                </div>
+                                <!-- HP 进度条 -->
+                                <div class="h-1.5 bg-gray-900 rounded-full overflow-hidden border border-gray-700 relative mb-1">
+                                    <div class="h-full bg-gradient-to-r from-red-800 to-red-600 transition-all duration-300" 
+                                         :style="{width: Math.min(100, Math.max(0, (char.hp/char.maxHp)*100)) + '%'}"></div>
+                                </div>
+                                <!-- HP 输入框 (显著增大，方便直改) -->
+                                <div class="flex items-center space-x-1">
+                                    <button @click="modifyHp(char, -1)" class="w-6 h-6 bg-gray-700 hover:bg-red-900 text-red-200 rounded text-xs flex items-center justify-center">-</button>
+                                    <input type="number" v-model.number="char.hp" 
+                                           class="flex-1 w-full bg-gray-900 hover:bg-gray-700 border-b border-gray-600 text-center text-white font-bold h-6 rounded-t transition focus:bg-gray-800 focus:border-blue-500 outline-none" 
+                                           title="点击直接修改 HP">
+                                    <button @click="modifyHp(char, 1)" class="w-6 h-6 bg-gray-700 hover:bg-green-900 text-green-200 rounded text-xs flex items-center justify-center">+</button>
+                                </div>
+                            </div>
+
+                            <!-- MP 直改 -->
+                            <div v-if="filters.mp" class="flex flex-col w-12">
+                                <div class="text-[9px] text-gray-400 text-center mb-0.5">MP</div>
+                                <input type="number" v-model.number="char.mp" 
+                                       class="w-full bg-gray-900 hover:bg-gray-700 text-center text-blue-400 text-xs h-7 rounded border border-blue-900/30 font-bold focus:border-blue-500">
+                            </div>
+                        </div>
+
+                        <!-- 操作按钮 -->
+                        <div class="flex items-center space-x-1 pl-2 border-l border-gray-700 ml-1">
+                            <button v-if="index === currentTurnIndex" @click="delayTurn(index)" title="本轮滞后行动" 
+                                    class="w-8 h-8 rounded bg-purple-900/50 hover:bg-purple-600 text-purple-200 transition flex items-center justify-center">
+                                <i class="fas fa-clock"></i>
+                            </button>
+                            <button @click="removeFromInitiative(index)" class="w-8 h-8 rounded hover:bg-red-900/50 text-gray-500 hover:text-red-400 transition flex items-center justify-center">
+                                <i class="fas fa-times"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 第二行：状态与详细抗性 -->
+                    <div class="mt-2 bg-gray-900/60 rounded p-2 flex flex-wrap gap-2 items-start min-h-[40px]">
+                        
+                        <!-- 抗性编辑 -->
+                        <div v-if="filters.resist" class="flex items-center space-x-1 bg-gray-800 px-2 py-1 rounded border border-gray-700 mr-2">
+                            <div v-for="type in ['fire','ice','shock','poison','bleed']" :key="type" class="flex flex-col items-center w-6">
+                                <i :class="getResistIcon(type)" class="text-[10px] mb-0.5 opacity-70"></i>
+                                <input type="number" v-model.number="char.resistance[type]" class="w-full bg-transparent text-center text-[10px] text-gray-300 focus:bg-gray-700 rounded h-4 p-0 border-none">
+                            </div>
+                        </div>
+
+                        <!-- 状态列表 -->
+                        <div class="flex flex-wrap gap-2 items-center flex-1">
+                            <div v-for="(conf, key) in statusConfig" :key="key">
+                                <div v-if="shouldShowStatus(char, key)" 
+                                     class="flex items-center text-xs rounded-sm bg-gray-800 border pl-2 pr-1 py-0.5 animate-fadeIn" 
+                                     :class="[conf.class, {'border-gray-600': true}]">
+                                    
+                                    <i :class="conf.icon" class="mr-1.5 opacity-80"></i>
+                                    <span class="mr-2 font-medium">{{conf.name}}</span>
+
+                                    <!-- 特殊输入控件 -->
+                                    <template v-if="key === 'chronicPoison'">
+                                        <input type="number" v-model.number="char.status[key].value" class="w-6 bg-gray-900 text-center rounded text-xs border-none h-5" title="层数">
+                                        <span class="mx-1 text-gray-500">/</span>
+                                        <input type="number" v-model.number="char.status[key].duration" class="w-6 bg-gray-900 text-center rounded text-xs border-none h-5" title="回合">
+                                    </template>
+                                    
+                                    <template v-else-if="key === 'burning'">
+                                        <select v-model.number="char.status[key]" class="bg-gray-900 text-[10px] rounded border-none h-5 w-16">
+                                            <option v-for="n in 6" :value="n">Lv{{n}}</option>
+                                        </select>
+                                    </template>
+
+                                    <template v-else>
+                                        <input type="number" v-model.number="char.status[key]" class="w-8 bg-gray-900 text-center rounded text-xs border-none h-5 font-mono">
+                                    </template>
+
+                                    <!-- 删除状态按钮 -->
+                                    <button @click="removeStatus(char, key)" class="ml-2 text-gray-500 hover:text-red-400">
+                                        <i class="fas fa-times"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <!-- 添加状态按钮 (修复 Bug：改为触发全局菜单) -->
+                            <button @click.stop="openStatusMenu($event, char)" 
+                                    class="px-2 py-0.5 bg-gray-800 border border-dashed border-gray-600 rounded text-xs text-gray-400 hover:text-white hover:border-gray-400 transition flex items-center">
+                                <i class="fas fa-plus mr-1"></i> 异常
+                            </button>
+                        </div>
+                    </div>
+                </div>
+                <div class="h-20"></div>
+            </div>
+        </div>
+
+        <!-- 右侧：日志 -->
+        <div class="border-l border-gray-800 bg-gray-900 flex flex-col transition-all duration-300 relative z-20" 
+             :class="showLogs ? 'w-80' : 'w-0 overflow-hidden'">
+            
+            <div class="p-3 border-b border-gray-800 flex justify-between items-center bg-gray-900 sticky top-0">
+                <h2 class="font-bold text-gray-100"><i class="fas fa-scroll me-2 text-yellow-600"></i>战斗日志</h2>
+                <button @click="clearLogs" class="text-xs text-gray-500 hover:text-red-400">清空</button>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-3 space-y-3 font-mono text-xs" ref="logContainer">
+                <div v-for="(log, idx) in logs" :key="idx" class="bg-gray-800 p-2 rounded border-l-2 border-yellow-600 relative group animate-fadeIn">
+                    <div class="text-gray-300 whitespace-pre-wrap leading-relaxed">{{ log.text }}</div>
+                    <div class="text-[10px] text-gray-600 mt-1 text-right">{{ log.time }}</div>
+                    <button @click="copyText(log.text)" class="absolute top-1 right-1 opacity-0 group-hover:opacity-100 text-blue-400 hover:text-white bg-gray-900 p-1.5 rounded transition">
+                        <i class="fas fa-copy"></i>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 全局悬浮状态菜单 (Teleport 修复 Bug) -->
+        <div v-if="globalStatusMenu.visible" 
+             class="fixed z-50 bg-gray-800 border border-gray-600 rounded shadow-2xl p-2 grid grid-cols-2 gap-1 w-56 animate-fadeIn"
+             :style="{ top: globalStatusMenu.top + 'px', left: globalStatusMenu.left + 'px' }">
+            <!-- 遮罩层 (全屏透明) 用于点击关闭 -->
+            <div class="fixed inset-0 z-[-1]" @click="globalStatusMenu.visible = false"></div>
+            
+            <button v-for="(conf, key) in statusConfig" :key="key" 
+                    @click="addStatusToTarget(key)"
+                    class="text-left px-2 py-2 hover:bg-gray-700 rounded text-xs flex items-center text-gray-300 transition">
+                <i :class="conf.icon" class="w-6 text-center mr-2 opacity-70"></i> {{conf.name}}
+            </button>
+        </div>
+
+        <!-- 角色编辑模态框 -->
+        <transition name="modal">
+            <div v-if="editingLibCharId !== null" class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm" @click.self="closeEditor">
+                <div class="bg-gray-800 rounded-lg shadow-2xl w-full max-w-2xl border border-gray-600 flex flex-col max-h-[90vh]">
+                    <!-- 标题栏 -->
+                    <div class="p-4 border-b border-gray-700 flex justify-between items-center bg-gray-900 rounded-t-lg">
+                        <h3 class="text-xl font-bold text-white"><i class="fas fa-edit mr-2"></i>编辑角色模板</h3>
+                        <button @click="closeEditor" class="text-gray-400 hover:text-white"><i class="fas fa-times fa-lg"></i></button>
+                    </div>
+
+                    <!-- 内容区 -->
+                    <div class="p-6 overflow-y-auto space-y-6">
+                        <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+                            <div class="md:col-span-1 flex flex-col items-center justify-center">
+                                <div class="w-24 h-24 bg-gray-700 rounded-full flex items-center justify-center text-4xl font-bold overflow-hidden border-2 border-gray-500 mb-2">
+                                    <img v-if="editingChar.avatar" :src="editingChar.avatar" class="w-full h-full object-cover">
+                                    <span v-else>{{ editingChar.name?.[0] || '?' }}</span>
+                                </div>
+                                <span class="text-xs text-gray-500">预览</span>
+                            </div>
+                            <div class="md:col-span-3 space-y-3">
+                                <div>
+                                    <label class="block text-xs text-gray-400 mb-1">名称</label>
+                                    <input v-model="editingChar.name" class="w-full bg-gray-700 border border-gray-600 rounded p-2 focus:border-blue-500 focus:outline-none">
+                                </div>
+                                <div>
+                                    <label class="block text-xs text-gray-400 mb-1">头像</label>
+                                    <div class="flex space-x-2">
+                                        <input v-model="editingChar.avatar" class="flex-1 bg-gray-700 border border-gray-600 rounded p-2 text-sm focus:border-blue-500 focus:outline-none" placeholder="图片 URL">
+                                        <label class="px-3 py-2 bg-gray-600 hover:bg-gray-500 rounded text-sm cursor-pointer whitespace-nowrap text-white">
+                                            <i class="fas fa-upload"></i> 本地
+                                            <input type="file" @change="handleAvatarUpload" accept="image/*" class="hidden">
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="bg-gray-900/50 p-4 rounded border border-gray-700">
+                            <h4 class="text-sm font-bold text-gray-400 mb-3 border-b border-gray-700 pb-1">数值</h4>
+                            <div class="grid grid-cols-3 gap-4">
+                                <div><label class="block text-xs text-red-400 mb-1">Max HP</label><input type="number" v-model.number="editingChar.maxHp" class="w-full bg-gray-700 border border-gray-600 rounded p-2 text-center font-bold"></div>
+                                <div><label class="block text-xs text-blue-400 mb-1">Max MP</label><input type="number" v-model.number="editingChar.maxMp" class="w-full bg-gray-700 border border-gray-600 rounded p-2 text-center font-bold"></div>
+                                <div><label class="block text-xs text-gray-400 mb-1">先攻加值</label><input type="number" v-model.number="editingChar.initiative" class="w-full bg-gray-700 border border-gray-600 rounded p-2 text-center"></div>
+                            </div>
+                        </div>
+
+                        <div class="bg-gray-900/50 p-4 rounded border border-gray-700">
+                            <h4 class="text-sm font-bold text-gray-400 mb-3 border-b border-gray-700 pb-1">防御与抗性</h4>
+                            <div class="flex items-center space-x-4 mb-4">
+                                <div class="w-24">
+                                    <label class="block text-xs text-gray-300 mb-1">护甲 (AC)</label>
+                                    <input type="number" v-model.number="editingChar.armor" class="w-full bg-gray-700 border border-gray-600 rounded p-2 text-center font-bold text-yellow-500">
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-5 gap-2">
+                                <div v-for="type in ['fire','ice','shock','poison','bleed']" :key="type" class="text-center">
+                                    <label class="block text-[10px] text-gray-400 mb-1 uppercase">{{type}}</label>
+                                    <input type="number" v-model.number="editingChar.resistance[type]" class="w-full bg-gray-700 border border-gray-600 rounded p-1.5 text-center text-sm">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="p-4 border-t border-gray-700 bg-gray-900 rounded-b-lg flex justify-end space-x-3">
+                        <button @click="closeEditor" class="px-4 py-2 text-gray-400 hover:text-white">取消</button>
+                        <button @click="saveEditor" class="px-6 py-2 bg-blue-600 hover:bg-blue-500 text-white rounded font-bold shadow-lg">保存</button>
+                    </div>
+                </div>
+            </div>
+        </transition>
+
+        <input type="file" ref="fileInput" class="hidden" accept=".json" @change="handleFileUpload">
+    </div>
+
+    <script>
+        const { createApp, ref, reactive, watch, nextTick } = Vue;
+
+        createApp({
+            setup() {
+                // UI 状态
+                const showLibrary = ref(true);
+                const showLogs = ref(true);
+                const round = ref(0);
+                const currentTurnIndex = ref(-1);
+                
+                // 全局状态菜单 (修复被遮挡BUG)
+                const globalStatusMenu = reactive({ visible: false, top: 0, left: 0, targetChar: null });
+
+                // 数据
+                const editingLibCharId = ref(null);
+                const editingChar = ref({});
+                const logs = ref([]);
+                const logContainer = ref(null);
+                const library = ref([
+                    { id: 1, name: '哥布林', avatar: '', hp: 15, maxHp: 15, mp: 0, maxMp: 0, armor: 1, resistance: {fire:0, ice:0, shock:0, poison:0, bleed:0}, initiative: 10, status: createEmptyStatus() }
+                ]);
+                const initiativeList = ref([]);
+
+                const filters = reactive({ hp: true, mp: true, tempHp: true, defense: true, resist: true });
+                const filterLabels = { hp: 'HP', mp: 'MP', tempHp: '临时HP', defense: '护甲', resist: '抗性' };
+
+                const statusConfig = {
+                    poison: { name: '中毒', icon: 'fas fa-skull', class: 'status-poison' },
+                    chronicPoison: { name: '慢性中毒', icon: 'fas fa-biohazard', class: 'status-chronic' },
+                    flammable: { name: '易燃', icon: 'fas fa-fire-extinguisher', class: 'status-fire' },
+                    burning: { name: '燃烧', icon: 'fas fa-fire', class: 'status-fire' },
+                    wet: { name: '潮湿', icon: 'fas fa-tint', class: 'status-wet' },
+                    frozen: { name: '冻结', icon: 'fas fa-snowflake', class: 'status-ice' },
+                    paralysis: { name: '麻痹', icon: 'fas fa-bolt', class: 'status-shock' },
+                    bleeding: { name: '流血', icon: 'fas fa-droplet', class: 'status-blood' },
+                    injured: { name: '负伤', icon: 'fas fa-crutch', class: 'text-gray-500 border-l-4 border-gray-500' }
+                };
+
+                function createEmptyStatus() {
+                    return { poison: 0, chronicPoison: { value: 0, duration: 0 }, flammable: 0, burning: 0, wet: 0, frozen: 0, paralysis: 0, bleeding: 0, injured: 0 };
+                }
+
+                function getUniqueId() { return Date.now().toString(36) + Math.random().toString(36).substr(2); }
+
+                function addLog(text) {
+                    const time = new Date().toLocaleTimeString('en-GB', { hour12: false });
+                    logs.value.push({ text, time });
+                    nextTick(() => { if(logContainer.value) logContainer.value.scrollTop = logContainer.value.scrollHeight; });
+                }
+
+                // --- 状态菜单逻辑 (修复版) ---
+                const openStatusMenu = (event, char) => {
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    globalStatusMenu.targetChar = char;
+                    // 计算位置：优先显示在按钮下方，防止超出屏幕底部则向上翻转
+                    // 简单实现：显示在下方，稍微偏移
+                    let top = rect.bottom + 5;
+                    let left = rect.left;
+                    
+                    // 边界检查 (简单的底部检查)
+                    if (top + 300 > window.innerHeight) {
+                        top = rect.top - 300; // 向上弹出
+                    }
+                    
+                    globalStatusMenu.top = top;
+                    globalStatusMenu.left = left;
+                    globalStatusMenu.visible = true;
+                };
+
+                const addStatusToTarget = (key) => {
+                    const char = globalStatusMenu.targetChar;
+                    if (!char) return;
+                    if (key === 'burning') char.status[key] = 1;
+                    else if (key === 'chronicPoison') { char.status[key].value = 1; char.status[key].duration = 3; }
+                    else char.status[key] = 1;
+                    globalStatusMenu.visible = false;
+                };
+
+                // --- 编辑与文件逻辑 ---
+                const openEditor = (index) => { editingLibCharId.value = index; editingChar.value = JSON.parse(JSON.stringify(library.value[index])); };
+                const closeEditor = () => { editingLibCharId.value = null; editingChar.value = {}; };
+                const saveEditor = () => {
+                    if (editingLibCharId.value !== null) {
+                        const newChar = editingChar.value;
+                        newChar.hp = newChar.maxHp; 
+                        newChar.mp = newChar.maxMp;
+                        library.value[editingLibCharId.value] = newChar;
+                        closeEditor();
+                    }
+                };
+                const handleAvatarUpload = (e) => {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    if (file.size > 2 * 1024 * 1024) alert("文件过大 (>2MB)，可能卡顿");
+                    const reader = new FileReader();
+                    reader.onload = (ev) => { editingChar.value.avatar = ev.target.result; };
+                    reader.readAsDataURL(file);
+                };
+
+                const createNewChar = () => {
+                    library.value.push({ id: Date.now(), name: '新角色', hp: 20, maxHp: 20, mp: 10, maxMp: 10, armor: 0, resistance: {fire:0, ice:0, shock:0, poison:0, bleed:0}, initiative: 10, status: createEmptyStatus() });
+                    openEditor(library.value.length - 1);
+                };
+                const duplicateChar = (index) => {
+                    const char = JSON.parse(JSON.stringify(library.value[index]));
+                    char.id = Date.now();
+                    const match = char.name.match(/(.+?)([A-Z]?)$/);
+                    if (match) { char.name = match[1] + (match[2] ? String.fromCharCode(match[2].charCodeAt(0) + 1) : 'A'); } 
+                    else { char.name += " 副本"; }
+                    library.value.splice(index + 1, 0, char);
+                };
+                const deleteChar = (index) => { if(confirm("删除此模板？")) library.value.splice(index, 1); };
+
+                // --- 先攻逻辑 ---
+                const addToInitiative = (libChar) => {
+                    const char = JSON.parse(JSON.stringify(libChar));
+                    char.uniqueId = getUniqueId();
+                    char.tempHp = 0; char.status = { ...createEmptyStatus(), ...char.status };
+                    initiativeList.value.push(char);
+                };
+                const removeFromInitiative = (index) => {
+                    initiativeList.value.splice(index, 1);
+                    if (index < currentTurnIndex.value) currentTurnIndex.value--;
+                };
+                const sortInitiative = () => { initiativeList.value.sort((a, b) => b.initiative - a.initiative); if (round.value === 0) currentTurnIndex.value = 0; };
+                
+                const nextTurn = () => {
+                    if (initiativeList.value.length === 0) return;
+                    if (round.value === 0) { round.value = 1; sortInitiative(); currentTurnIndex.value = 0; addLog(`⚔️ === 战斗开始 第1轮 ===\n当前行动: ${initiativeList.value[0].name}`); return; }
+                    
+                    const prevActor = initiativeList.value[currentTurnIndex.value];
+                    if (prevActor) processTurnEnd(prevActor);
+                    
+                    let nextIndex = currentTurnIndex.value + 1;
+                    if (nextIndex >= initiativeList.value.length) { round.value++; sortInitiative(); nextIndex = 0; addLog(`\n🔔 === 第 ${round.value} 轮开始 ===`); }
+                    
+                    currentTurnIndex.value = nextIndex;
+                    const nextActor = initiativeList.value[nextIndex];
+                    if(nextActor) addLog(`👉 轮到 [${nextActor.name}] 行动`);
+                };
+
+                const delayTurn = (index) => {
+                    if (index !== currentTurnIndex.value) return;
+                    const actor = initiativeList.value[index];
+                    addLog(`⏳ [${actor.name}] 滞后行动`);
+                    initiativeList.value.splice(index, 1);
+                    initiativeList.value.push(actor);
+                    const nextActor = initiativeList.value[currentTurnIndex.value];
+                    if(nextActor) addLog(`👉 轮到 [${nextActor.name}] 行动`); else nextTurn();
+                };
+
+                const processTurnEnd = (char) => {
+                    let logDetails = [];
+                    const s = char.status;
+                    const applyDmg = (val, type) => {
+                        if (val <= 0) return;
+                        let remain = val;
+                        if (char.tempHp > 0) { if (char.tempHp >= remain) { char.tempHp -= remain; remain = 0; } else { remain -= char.tempHp; char.tempHp = 0; } }
+                        if (remain > 0) { char.hp -= remain; logDetails.push(`受到 ${val}点 ${type}伤害 (HP: ${char.hp})`); } else { logDetails.push(`受到 ${val}点 ${type}伤害 (被THP抵消)`); }
+                    };
+
+                    if (s.poison > 0) {
+                        const roll = Math.floor(Math.random() * s.poison) + 1;
+                        applyDmg(roll, `中毒(1d${s.poison}=${roll})`);
+                        s.poison = s.poison >= 4 ? Math.ceil(s.poison / 2) : 0;
+                    }
+                    if (s.chronicPoison.value > 0) {
+                        const val = s.chronicPoison.value;
+                        const roll = Math.floor(Math.random() * val) + 1;
+                        applyDmg(roll, `慢性中毒(1d${val}=${roll})`);
+                        if (s.chronicPoison.duration > 0) s.chronicPoison.duration--;
+                        else s.chronicPoison.value = val >= 4 ? Math.ceil(val / 2) : 0;
+                    }
+                    if (s.burning > 0) {
+                        const dice = [0, '1', '1d2', '1d4', '1d8', '2d8', '4d8'][s.burning] || '0';
+                        let roll = 0;
+                        if(dice.includes('d')) { const [n, f] = dice.split('d').map(Number); for(let i=0; i<n; i++) roll += Math.floor(Math.random()*f)+1; } else roll = parseInt(dice);
+                        const net = Math.max(0, roll - (char.resistance.fire || 0));
+                        if(net > 0) applyDmg(net, `燃烧(${dice}=${roll})`); else logDetails.push(`燃烧(${roll})被抗性抵消`);
+                        if(s.burning < 6) s.burning++;
+                    }
+                    if (s.flammable > 0) s.flammable--; if (s.wet > 0) s.wet--; if (s.paralysis > 0) s.paralysis--;
+                    if (logDetails.length > 0) addLog(`[${char.name}] 结算:\n  - ` + logDetails.join('\n  - '));
+                };
+
+                const modifyHp = (char, amount) => { char.hp = Math.min(char.maxHp, char.hp + amount); };
+                const removeStatus = (char, key) => { if (key === 'chronicPoison') { char.status[key].value = 0; char.status[key].duration = 0; } else char.status[key] = 0; };
+                const shouldShowStatus = (char, key) => { const s = char.status[key]; if (key === 'chronicPoison') return s.value > 0 || s.duration > 0; return s > 0; };
+                const getResistIcon = (type) => ({fire:'fas fa-fire text-red-500',ice:'fas fa-snowflake text-blue-400',shock:'fas fa-bolt text-yellow-400',poison:'fas fa-skull text-green-500',bleed:'fas fa-tint text-red-700'}[type] || 'fas fa-shield-alt');
+
+                // --- 导入导出 (单卡/库) ---
+                const fileInput = ref(null);
+                const exportLibrary = () => {
+                    downloadJson({ library: library.value }, `TRPG_Library_${new Date().toISOString().slice(0,10)}.json`);
+                };
+                const exportSingleChar = (char) => {
+                    downloadJson(char, `${char.name}_Data.json`);
+                };
+                const downloadJson = (data, filename) => {
+                    const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+                    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; a.click();
+                };
+                const importData = () => fileInput.value.click();
+                const handleFileUpload = (e) => {
+                    const f = e.target.files[0]; if(!f) return;
+                    const r = new FileReader();
+                    r.onload = (ev) => {
+                        try {
+                            const data = JSON.parse(ev.target.result);
+                            if (data.library) {
+                                // 库文件
+                                library.value = data.library;
+                                alert(`成功导入完整库 (${data.library.length}个角色)`);
+                            } else if (data.name && data.maxHp) {
+                                // 单角色文件：添加到库中
+                                // 重新分配ID防止冲突
+                                const newChar = data;
+                                newChar.id = Date.now();
+                                library.value.push(newChar);
+                                alert(`成功导入角色: ${newChar.name}`);
+                            } else {
+                                alert("无法识别的文件格式");
+                            }
+                        } catch(err){ alert('文件格式错误'); }
+                        fileInput.value.value = ''; // 重置以允许重复导入同名文件
+                    };
+                    r.readAsText(f);
+                };
+
+                const copyText = (t) => navigator.clipboard.writeText(t);
+                const clearLogs = () => logs.value = [];
+
+                watch([library, initiativeList, round], () => {
+                    localStorage.setItem('trpg_data_ultimate', JSON.stringify({ library: library.value }));
+                }, {deep: true});
+
+                const saved = localStorage.getItem('trpg_data_ultimate');
+                if(saved) { try { const d = JSON.parse(saved); if(d.library) library.value = d.library; } catch(e){} }
+
+                window.addEventListener('keydown', (e) => {
+                    if (e.altKey && e.key === 'd' && editingLibCharId.value !== null) {
+                        e.preventDefault(); closeEditor(); duplicateChar(editingLibCharId.value);
+                    }
+                });
+
+                return {
+                    showLibrary, showLogs, round, currentTurnIndex, library, initiativeList, logs, logContainer,
+                    filters, filterLabels, statusConfig, globalStatusMenu, openStatusMenu, addStatusToTarget,
+                    editingLibCharId, editingChar, openEditor, closeEditor, saveEditor, handleAvatarUpload,
+                    createNewChar, duplicateChar, deleteChar, addToInitiative, removeFromInitiative, sortInitiative,
+                    nextTurn, delayTurn, processTurnEnd, modifyHp, removeStatus, shouldShowStatus, getResistIcon,
+                    fileInput, importData, exportLibrary, exportSingleChar, handleFileUpload, copyText, clearLogs
+                };
+            }
+        }).mount('#app');
+    </script>
+</body>
+</html>
